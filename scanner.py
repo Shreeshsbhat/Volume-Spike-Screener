@@ -24,13 +24,14 @@ def get_spikes():
     URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
     df_500 = pd.read_csv(URL)
     symbols = [s + ".NS" for s in df_500['Symbol'].tolist()]
+    print(symbols)
     
     hits = []
     for symbol in symbols:
         try:
             # Fetch 1m data for the specific range
             data = yf.download(symbol, start=start_date, end=end_date, interval="1m", progress=False)
-            
+            print(data)
             if data.empty or len(data) < 10: continue
             
             # The 3:29 PM candle (last candle of the trading session)

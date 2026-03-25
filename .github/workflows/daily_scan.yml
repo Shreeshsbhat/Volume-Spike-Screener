@@ -1,0 +1,48 @@
+name: Daily Stock Scan & Telegram Alert
+
+on:
+  schedule:
+    # 10:30 AM UTC is exactly 4:00 PM IST (Runs Monday through Friday)
+    - cron: '30 10 * * 1-5'
+  workflow_dispatch: # This allows you to run it manually from GitHub anytime
+
+# Grant the workflow permission to push commits to the repository
+permissions:
+  contents: write
+
+jobs:
+  scan_and_alert:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          
+      - name: Install dependencies
+        run: pip install yfinance pandas requests matplotlib
+        
+      - name: Download Data and Run Analysis
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python nifty50_last_5min.py
+          python analyze_spikes.py
+          
+      - name: Save data and commit to GitHub
+        run: |
+          mkdir -p data
+          TODAY=$(date +'%Y-%m-%d')
+          cp nifty_total_market_last_5min_data.csv "data/last_5m_${TODAY}.csv"
+          
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add "data/last_5m_${TODAY}.csv"
+          
+          git commit -m "Auto-save daily 5m data for ${TODAY}" || echo "No changes to commit"
+          git push

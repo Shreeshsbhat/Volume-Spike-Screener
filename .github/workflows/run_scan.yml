@@ -9,7 +9,8 @@ on:
         description: 'Date to scan (YYYY-MM-DD). Leave empty for today.'
         required: false
         default: ''
-
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest

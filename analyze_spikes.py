@@ -85,13 +85,13 @@ def main():
         # Calculate numeric multiplier for sorting
         hits['Vol_vs_DayAvg_Num'] = hits['Volume'] / hits['Avg_Vol_Day']
         # sort by multiple columns: first by percentage move, volume multiplier, then 15m volume multiplier
-        hits.sort_values(by=['%_Move', 'Vol_vs_DayAvg_Num', 'Vol_vs_15mAvg'], ascending=False, inplace=True)
         
         # Calculate string metrics for better readability
         hits['Vol_vs_DayAvg'] = hits['Vol_vs_DayAvg_Num'].round(1).astype(str) + 'x'
         hits['Vol_vs_15mAvg'] = (hits['Volume'] / hits['Avg_Vol_15m']).round(1).astype(str) + 'x'
         hits['%_Move'] = (((hits['Close'] - hits['Open']) / hits['Open']) * 100).round(2).astype(str) + '%'
-        
+        hits.sort_values(by=['%_Move', 'Vol_vs_DayAvg_Num', 'Vol_vs_15mAvg'], ascending=False, inplace=True)
+
         display_cols = ['Symbol', 'Open', 'Close', '%_Move', 'Volume', 'Vol_vs_DayAvg', 'Vol_vs_15mAvg']
         print(hits[display_cols].to_string(index=False))
         

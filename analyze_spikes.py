@@ -13,7 +13,7 @@ def send_telegram_message(bot_token, chat_id, text):
         "parse_mode": "HTML"
     }
     try:
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, timeout=10)
         response.raise_for_status()
         print("✅ Telegram message sent successfully.")
     except Exception as e:
@@ -25,7 +25,7 @@ def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
         with open(photo_path, 'rb') as photo:
             payload = {"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"}
             files = {"photo": photo}
-            response = requests.post(url, data=payload, files=files)
+            response = requests.post(url, data=payload, files=files, timeout=30)
             response.raise_for_status()
         print("✅ Telegram photo message sent successfully.")
     except Exception as e:
@@ -84,13 +84,16 @@ def main():
         
         # Calculate numeric multiplier for sorting
         hits['Vol_vs_DayAvg_Num'] = hits['Volume'] / hits['Avg_Vol_Day']
-        # sort by multiple columns: first by percentage move, volume multiplier, then 15m volume multiplier
+        hits['Vol_vs_15mAvg_Num'] = hits['Volume'] / hits['Avg_Vol_15m']
+        hits['%_Move_Num'] = ((hits['Close'] - hits['Open']) / hits['Open']) * 100
         
+        # sort by multiple columns: first by percentage move, volume multiplier, then 15m volume multiplier
+        hits.sort_values(by=['%_Move_Num', 'Vol_vs_DayAvg_Num', 'Vol_vs_15mAvg_Num'], ascending=False, inplace=True)
+
         # Calculate string metrics for better readability
         hits['Vol_vs_DayAvg'] = hits['Vol_vs_DayAvg_Num'].round(1).astype(str) + 'x'
-        hits['Vol_vs_15mAvg'] = (hits['Volume'] / hits['Avg_Vol_15m']).round(1).astype(str) + 'x'
-        hits['%_Move'] = (((hits['Close'] - hits['Open']) / hits['Open']) * 100).round(2).astype(str) + '%'
-        hits.sort_values(by=['%_Move', 'Vol_vs_DayAvg_Num', 'Vol_vs_15mAvg'], ascending=False, inplace=True)
+        hits['Vol_vs_15mAvg'] = hits['Vol_vs_15mAvg_Num'].round(1).astype(str) + 'x'
+        hits['%_Move'] = hits['%_Move_Num'].round(2).astype(str) + '%'
 
         display_cols = ['Symbol', 'Open', 'Close', '%_Move', 'Volume', 'Vol_vs_DayAvg', 'Vol_vs_15mAvg']
         print(hits[display_cols].to_string(index=False))

@@ -26,7 +26,7 @@ def parse_args():
     p.add_argument("--min-traded-value", type=float, default=10_000_000)
     p.add_argument("--require-breakout", action="store_true")
     p.add_argument("--top", type=int, default=20)
-    p.add_argument("--telegram", action="store_true", help="Send Telegram alert if credentials exist")
+    p.add_argument("--telegram", action="store_true")
     return p.parse_args()
 
 
@@ -74,6 +74,38 @@ def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
     plt.close()
 
 
+def normalize_schema(df):
+    df = df.copy()
+
+    old_cols = {"Avg_Vol_Day", "Avg_Vol_15m", "Avg_Value_15m"}
+    new_cols = {"Avg_5m_Vol_Today", "Prev3_5m_Avg_Vol", "Traded_Value", "Value_vs_Prev3Avg", "Pct_Move", "Close_Near_High_Pct", "Vol_vs_DayAvg", "Vol_vs_Prev3Avg", "Breakout_Above_Prior_High"}
+
+    if new_cols.issubset(df.columns):
+        return df, "v2"
+
+    if old_cols.issubset(df.columns):
+        df["Avg_5m_Vol_Today"] = df["Avg_Vol_Day"]
+        df["Prev3_5m_Avg_Vol"] = df["Avg_Vol_15m"]
+        if "Traded_Value" not in df.columns:
+            df["Traded_Value"] = df["Close"] * df["Volume"]
+        prev3_value = df["Avg_Value_15m"].replace(0, pd.NA)
+        prev3_vol = df["Prev3_5m_Avg_Vol"].replace(0, pd.NA)
+        day_avg = df["Avg_5m_Vol_Today"].replace(0, pd.NA)
+        open_px = df["Open"].replace(0, pd.NA)
+        close_px = df["Close"].replace(0, pd.NA)
+
+        df["Value_vs_Prev3Avg"] = df["Traded_Value"] / prev3_value
+        df["Pct_Move"] = ((df["Close"] - df["Open"]) / open_px) * 100
+        df["Close_Near_High_Pct"] = ((df["High"] - df["Close"]) / close_px) * 100
+        df["Vol_vs_DayAvg"] = df["Volume"] / day_avg
+        df["Vol_vs_Prev3Avg"] = df["Volume"] / prev3_vol
+        if "Breakout_Above_Prior_High" not in df.columns:
+            df["Breakout_Above_Prior_High"] = False
+        return df, "legacy"
+
+    raise ValueError(f"Unsupported CSV schema. Found columns: {df.columns.tolist()}")
+
+
 def score_hits(hits):
     hits = hits.copy()
     hits["Score"] = (
@@ -95,11 +127,11 @@ def format_display(hits):
     out["Traded_Value_Cr"] = (out["Traded_Value"] / 10_000_000).round(2)
     out["Close_Near_High_Pct"] = out["Close_Near_High_Pct"].round(2).astype(str) + "%"
     out["Breakout"] = out["Breakout_Above_Prior_High"].map({True: "Yes", False: "No"})
+    out["Score"] = out["Score"].round(2)
     cols = [
         "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
         "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score"
     ]
-    out["Score"] = out["Score"].round(2)
     return out[cols]
 
 
@@ -110,16 +142,9 @@ def main():
         raise FileNotFoundError(f"Input file not found: {file_path}")
 
     print(f"Loading data from {file_path}")
-    df = pd.read_csv(file_path)
-
-    required = [
-        "Symbol", "Open", "Close", "Volume", "Avg_5m_Vol_Today", "Prev3_5m_Avg_Vol",
-        "Traded_Value", "Value_vs_Prev3Avg", "Pct_Move", "Close_Near_High_Pct", "Vol_vs_DayAvg",
-        "Vol_vs_Prev3Avg", "Breakout_Above_Prior_High"
-    ]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise ValueError(f"Missing required columns: {missing}")
+    raw_df = pd.read_csv(file_path)
+    df, schema = normalize_schema(raw_df)
+    print(f"Detected schema: {schema}")
 
     cond = (
         (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
@@ -133,8 +158,8 @@ def main():
         cond &= df["Breakout_Above_Prior_High"].fillna(False)
 
     hits = df.loc[cond].copy()
-
     label = args.date or file_path.stem.replace("last_5m_", "") or "latest"
+
     if hits.empty:
         msg = f"📉 No stocks matched the criteria for {label}."
         print(msg)
@@ -143,7 +168,7 @@ def main():
         hits = score_hits(hits).head(args.top)
         display = format_display(hits)
         print(display.to_string(index=False))
-        report_date = args.date or pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest"
+        report_date = args.date or (pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest")
         save_table_image(display, args.output_image, report_date=report_date)
         final_message = f"🚀 <b>{len(display)} stocks matched the criteria for {label}</b>"
 

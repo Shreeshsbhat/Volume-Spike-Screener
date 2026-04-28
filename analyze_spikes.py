@@ -141,23 +141,33 @@ def add_sector_info(hits):
     return hits
 
 
-def get_ai_research(client, symbol):
-    try:
-        prompt = (f"For {symbol} stock (NSE India), briefly summarize sentiment (news/events), "
-                  f"identify the daily candlestick pattern, and provide Entry, Stop Loss, Target, "
-                  f"and a Confidence Score (1-10). Keep the response to a single short sentence like: "
-                  f"'Bullish news; Hammer pattern; Entry: 100, SL: 90, Tgt: 120, Conf: 8/10.'")
-        
-        response = client.models.generate_content(
-            model='gemini-2.0-flash',
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())]
+def get_ai_research(client, symbol, max_retries=3):
+    prompt = (f"For {symbol} stock (NSE India), briefly summarize sentiment (news/events), "
+              f"identify the daily candlestick pattern, and provide Entry, Stop Loss, Target, "
+              f"and a Confidence Score (1-10). Keep the response to a single short sentence like: "
+              f"'Bullish news; Hammer pattern; Entry: 100, SL: 90, Tgt: 120, Conf: 8/10.'")
+    
+    for attempt in range(max_retries):
+        try:
+            response = client.models.generate_content(
+                model='gemini-1.5-flash',
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())]
+                )
             )
-        )
-        return response.text.strip().replace('\n', ' ')
-    except Exception as e:
-        return f"Error: {str(e)}"
+            return response.text.strip().replace('\n', ' ')
+        except Exception as e:
+            error_str = str(e)
+            if "429" in error_str:
+                if attempt < max_retries - 1:
+                    print(f"    [Rate Limited] 429 Too Many Requests. Retrying {symbol} in 60 seconds... (Attempt {attempt + 1}/{max_retries})")
+                    time.sleep(60)
+                else:
+                    return "Error: 429 Rate Limit Exceeded"
+            else:
+                return f"Error: {error_str}"
+    return "Error: Max retries exceeded"
 
 
 def add_ai_research_column(hits):
@@ -177,9 +187,10 @@ def add_ai_research_column(hits):
     for i, symbol in enumerate(hits["Symbol"]):
         print(f"[{i+1}/{len(hits)}] Researching {symbol}...")
         res = get_ai_research(client, symbol)
+        print(f"    -> {res}")
         research_results.append(res)
         if i < len(hits) - 1:
-            time.sleep(4.5)  # Stay within 15 RPM for free tier
+            time.sleep(5.0)  # Sleep 5 seconds to stay strictly within 15 RPM for free tier
             
     hits["AI_Research"] = research_results
     return hits

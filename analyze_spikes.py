@@ -56,8 +56,9 @@ def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
 
 
 def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
+    fig_w = max(18.0, len(df.columns) * 1.5)
     fig_h = max(3.4, len(df) * 0.45 + 2.0)
-    fig, ax = plt.subplots(figsize=(18, fig_h))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     ax.axis("off")
     fig.text(0.5, 0.965, title, ha="center", va="top", fontsize=18, fontweight="bold")
     fig.text(0.5, 0.935, f"Date: {report_date}", ha="center", va="top", fontsize=12)
@@ -65,6 +66,7 @@ def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
     table.auto_set_font_size(False)
     table.set_fontsize(10)
     table.scale(1.2, 1.6)
+    table.auto_set_column_width(col=list(range(len(df.columns))))
     for (r, _), cell in table.get_celld().items():
         if r == 0:
             cell.set_text_props(weight="bold", color="white")
@@ -149,8 +151,8 @@ def format_display(hits):
         out["Industry"] = "Unknown"
 
     cols = [
-        "Symbol", "Industry", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
-        "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score"
+        "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
+        "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score", "Industry"
     ]
     return out[cols]
 

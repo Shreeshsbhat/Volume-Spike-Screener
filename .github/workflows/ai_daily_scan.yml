@@ -1,0 +1,86 @@
+name: AI-Driven Daily Stock Scan
+
+on:
+  schedule:
+    # Runs at 10:45 UTC Monday-Friday (15 mins after regular scan)
+    - cron: '45 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      run_date:
+        description: 'Optional logical market date in YYYY-MM-DD'
+        required: false
+        type: string
+      send_telegram:
+        description: 'Send Telegram alert'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  scan_and_alert:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Decide target date
+        id: mode
+        shell: bash
+        run: |
+          RUN_DATE="${{ github.event.inputs.run_date }}"
+          if [ -n "$RUN_DATE" ]; then
+            TARGET_DATE="$RUN_DATE"
+          else
+            TARGET_DATE=$(date -u +'%Y-%m-%d')
+          fi
+          echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+
+      - name: Download latest market snapshot
+        run: |
+          FILE_PATH="data/last_5m_${{ steps.mode.outputs.target_date }}.csv"
+          if [ -f "$FILE_PATH" ]; then
+            echo "Data file $FILE_PATH already exists! Using existing data."
+          else
+            python nifty50_last_5min.py --date "${{ steps.mode.outputs.target_date }}"
+          fi
+
+      - name: Run AI analysis
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          TELEGRAM_FLAG=""
+          SEND_TELEGRAM="${{ github.event.inputs.send_telegram }}"
+
+          if [ -z "$SEND_TELEGRAM" ] || [ "$SEND_TELEGRAM" = "true" ]; then
+            TELEGRAM_FLAG="--telegram"
+          fi
+
+          python ai_driven_pipeline.py --date "${{ steps.mode.outputs.target_date }}" $TELEGRAM_FLAG
+
+      - name: Upload AI analysis image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-breakout-scan-${{ steps.mode.outputs.target_date }}
+          path: |
+            ai_breakout_table.png
+            nifty_total_market_last_5min_data.csv
+            data/last_5m_${{ steps.mode.outputs.target_date }}.csv
+          if-no-files-found: ignore

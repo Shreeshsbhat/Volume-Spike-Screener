@@ -1,0 +1,163 @@
+import argparse
+import os
+from pathlib import Path
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import pandas as pd
+import requests
+
+DEFAULT_DATA_FILE = "nifty_total_market_last_5min_data.csv"
+DEFAULT_DATA_DIR = Path("data")
+DEFAULT_IMAGE = "breakout_table.png"
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Analyze latest or archived daily snapshots for breakout candidates.")
+    p.add_argument("--date", help="Analyze archived file for YYYY-MM-DD using data/last_5m_<date>.csv")
+    p.add_argument("--file", help="Analyze a specific CSV file path")
+    p.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
+    p.add_argument("--output-image", default=DEFAULT_IMAGE)
+    p.add_argument("--vol-day-mult", type=float, default=4.0)
+    p.add_argument("--vol-prev3-mult", type=float, default=2.0)
+    p.add_argument("--min-pct-move", type=float, default=0.75)
+    p.add_argument("--max-close-near-high-pct", type=float, default=0.35)
+    p.add_argument("--min-traded-value", type=float, default=10_000_000)
+    p.add_argument("--require-breakout", action="store_true")
+    p.add_argument("--top", type=int, default=20)
+    p.add_argument("--telegram", action="store_true", help="Send Telegram alert if credentials exist")
+    return p.parse_args()
+
+
+def resolve_input_file(args):
+    if args.file:
+        return Path(args.file)
+    if args.date:
+        return Path(args.data_dir) / f"last_5m_{args.date}.csv"
+    return Path(DEFAULT_DATA_FILE)
+
+
+def send_telegram_message(bot_token, chat_id, text):
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}, timeout=10).raise_for_status()
+
+
+def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
+    url = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
+    with open(photo_path, "rb") as photo:
+        requests.post(
+            url,
+            data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"},
+            files={"photo": photo},
+            timeout=30,
+        ).raise_for_status()
+
+
+def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
+    fig_h = max(3.4, len(df) * 0.45 + 2.0)
+    fig, ax = plt.subplots(figsize=(14, fig_h))
+    ax.axis("off")
+    fig.text(0.5, 0.965, title, ha="center", va="top", fontsize=16, fontweight="bold")
+    fig.text(0.5, 0.935, f"Date: {report_date}", ha="center", va="top", fontsize=11)
+    table = ax.table(cellText=df.values, colLabels=df.columns, cellLoc="center", loc="center")
+    table.auto_set_font_size(False)
+    table.set_fontsize(9)
+    table.scale(1.1, 1.45)
+    for (r, _), cell in table.get_celld().items():
+        if r == 0:
+            cell.set_text_props(weight="bold", color="white")
+            cell.set_facecolor("#1f4e78")
+        elif r % 2 == 0:
+            cell.set_facecolor("#f4f6f8")
+    plt.savefig(filename, bbox_inches="tight", dpi=220)
+    plt.close()
+
+
+def score_hits(hits):
+    hits = hits.copy()
+    hits["Score"] = (
+        hits["Pct_Move"].fillna(0) * 0.35
+        + hits["Vol_vs_Prev3Avg"].fillna(0) * 0.30
+        + hits["Vol_vs_DayAvg"].fillna(0) * 0.15
+        + hits["Value_vs_Prev3Avg"].fillna(0) * 0.10
+        + (hits["Breakout_Above_Prior_High"].fillna(False).astype(int) * 2.5)
+        + ((hits["Close_Near_High_Pct"].fillna(99).rsub(0.35).clip(lower=0)) * 0.10)
+    )
+    return hits.sort_values(["Score", "Pct_Move", "Vol_vs_Prev3Avg"], ascending=False)
+
+
+def format_display(hits):
+    out = hits.copy()
+    out["Pct_Move"] = out["Pct_Move"].round(2).astype(str) + "%"
+    out["Vol_vs_DayAvg"] = out["Vol_vs_DayAvg"].round(1).astype(str) + "x"
+    out["Vol_vs_Prev3Avg"] = out["Vol_vs_Prev3Avg"].round(1).astype(str) + "x"
+    out["Traded_Value_Cr"] = (out["Traded_Value"] / 10_000_000).round(2)
+    out["Close_Near_High_Pct"] = out["Close_Near_High_Pct"].round(2).astype(str) + "%"
+    out["Breakout"] = out["Breakout_Above_Prior_High"].map({True: "Yes", False: "No"})
+    cols = [
+        "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
+        "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score"
+    ]
+    out["Score"] = out["Score"].round(2)
+    return out[cols]
+
+
+def main():
+    args = parse_args()
+    file_path = resolve_input_file(args)
+    if not file_path.exists():
+        raise FileNotFoundError(f"Input file not found: {file_path}")
+
+    print(f"Loading data from {file_path}")
+    df = pd.read_csv(file_path)
+
+    required = [
+        "Symbol", "Open", "Close", "Volume", "Avg_5m_Vol_Today", "Prev3_5m_Avg_Vol",
+        "Traded_Value", "Value_vs_Prev3Avg", "Pct_Move", "Close_Near_High_Pct", "Vol_vs_DayAvg",
+        "Vol_vs_Prev3Avg", "Breakout_Above_Prior_High"
+    ]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required columns: {missing}")
+
+    cond = (
+        (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
+        (df["Volume"] >= args.vol_prev3_mult * df["Prev3_5m_Avg_Vol"]) &
+        (df["Pct_Move"] >= args.min_pct_move) &
+        (df["Close"] > df["Open"]) &
+        (df["Close_Near_High_Pct"] <= args.max_close_near_high_pct) &
+        (df["Traded_Value"] >= args.min_traded_value)
+    )
+    if args.require_breakout:
+        cond &= df["Breakout_Above_Prior_High"].fillna(False)
+
+    hits = df.loc[cond].copy()
+
+    label = args.date or file_path.stem.replace("last_5m_", "") or "latest"
+    if hits.empty:
+        msg = f"📉 No stocks matched the criteria for {label}."
+        print(msg)
+        final_message = msg
+    else:
+        hits = score_hits(hits).head(args.top)
+        display = format_display(hits)
+        print(display.to_string(index=False))
+        report_date = args.date or pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest"
+        save_table_image(display, args.output_image, report_date=report_date)
+        final_message = f"🚀 <b>{len(display)} stocks matched the criteria for {label}</b>"
+
+    if args.telegram:
+        token = os.getenv("TELEGRAM_BOT_TOKEN")
+        chat_id = os.getenv("TELEGRAM_CHAT_ID")
+        if token and chat_id:
+            if hits.empty:
+                send_telegram_message(token, chat_id, final_message)
+            else:
+                send_telegram_photo(token, chat_id, args.output_image, caption=final_message)
+        else:
+            print("Telegram credentials not found. Skipping alert.")
+
+
+if __name__ == "__main__":
+    main()

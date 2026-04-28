@@ -150,7 +150,7 @@ def get_ai_research(client, symbol, max_retries=3):
     for attempt in range(max_retries):
         try:
             response = client.models.generate_content(
-                model='gemini-1.5-flash',
+                model='gemini-1.5-flash-8b',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     tools=[types.Tool(google_search=types.GoogleSearch())]
@@ -165,6 +165,20 @@ def get_ai_research(client, symbol, max_retries=3):
                     time.sleep(60)
                 else:
                     return "Error: 429 Rate Limit Exceeded"
+            elif "404" in error_str and "not found" in error_str and attempt == 0:
+                # Fallback to gemini-1.5-pro if 8b is also not found
+                try:
+                    print(f"    [Fallback] Model not found, attempting fallback to gemini-1.5-pro...")
+                    response = client.models.generate_content(
+                        model='gemini-1.5-pro',
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            tools=[types.Tool(google_search=types.GoogleSearch())]
+                        )
+                    )
+                    return response.text.strip().replace('\n', ' ')
+                except Exception as fallback_e:
+                    return f"Error: {str(fallback_e)}"
             else:
                 return f"Error: {error_str}"
     return "Error: Max retries exceeded"
@@ -180,7 +194,7 @@ def add_ai_research_column(hits):
         hits["AI_Research"] = "N/A"
         return hits
 
-    client = genai.Client(api_key=api_key, http_options={'api_version': 'v1'})
+    client = genai.Client(api_key=api_key)
     print("Gathering AI Research using Google Search Grounding...")
     
     research_results = []

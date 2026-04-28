@@ -180,7 +180,7 @@ def add_ai_research_column(hits):
         hits["AI_Research"] = "N/A"
         return hits
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={'api_version': 'v1'})
     print("Gathering AI Research using Google Search Grounding...")
     
     research_results = []

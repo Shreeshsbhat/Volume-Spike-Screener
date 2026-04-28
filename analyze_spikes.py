@@ -1,7 +1,9 @@
 import argparse
 import os
+import time
 from pathlib import Path
 
+import google.generativeai as genai
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -28,6 +30,7 @@ def parse_args():
     p.add_argument("--require-breakout", action="store_true")
     p.add_argument("--top", type=int, default=20)
     p.add_argument("--telegram", action="store_true")
+    p.add_argument("--ai-research", action="store_true", help="Add AI research column using Gemini Google Search Grounding")
     return p.parse_args()
 
 
@@ -137,6 +140,48 @@ def add_sector_info(hits):
     return hits
 
 
+def get_ai_research(symbol):
+    try:
+        model = genai.GenerativeModel('gemini-1.5-flash')
+        prompt = (f"For {symbol} stock (NSE India), briefly summarize sentiment (news/events), "
+                  f"identify the daily candlestick pattern, and provide Entry, Stop Loss, Target, "
+                  f"and a Confidence Score (1-10). Keep the response to a single short sentence like: "
+                  f"'Bullish news; Hammer pattern; Entry: 100, SL: 90, Tgt: 120, Conf: 8/10.'")
+        
+        response = model.generate_content(
+            prompt,
+            tools='google_search_retrieval'
+        )
+        return response.text.strip().replace('\n', ' ')
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+
+def add_ai_research_column(hits):
+    if hits.empty:
+        return hits
+    
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        print("GEMINI_API_KEY not found. Skipping AI Research.")
+        hits["AI_Research"] = "N/A"
+        return hits
+
+    genai.configure(api_key=api_key)
+    print("Gathering AI Research using Google Search Grounding...")
+    
+    research_results = []
+    for i, symbol in enumerate(hits["Symbol"]):
+        print(f"[{i+1}/{len(hits)}] Researching {symbol}...")
+        res = get_ai_research(symbol)
+        research_results.append(res)
+        if i < len(hits) - 1:
+            time.sleep(4.5)  # Stay within 15 RPM for free tier
+            
+    hits["AI_Research"] = research_results
+    return hits
+
+
 def format_display(hits):
     out = hits.copy()
     out["Pct_Move"] = out["Pct_Move"].round(2).astype(str) + "%"
@@ -154,6 +199,8 @@ def format_display(hits):
         "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
         "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score", "Industry"
     ]
+    if "AI_Research" in out.columns:
+        cols.append("AI_Research")
     return out[cols]
 
 
@@ -184,6 +231,10 @@ def main():
     else:
         hits = add_sector_info(hits)
         hits = score_hits(hits).head(args.top)
+        
+        if args.ai_research:
+            hits = add_ai_research_column(hits)
+            
         display = format_display(hits)
         print(display.to_string(index=False))
         report_date = args.date or (pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest")

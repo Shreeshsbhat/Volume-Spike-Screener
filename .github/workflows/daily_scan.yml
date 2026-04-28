@@ -97,7 +97,6 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add requirements.txt nifty50_last_5min.py analyze_spikes.py daily_scan.yml
           git add data/last_5m_${{ steps.mode.outputs.target_date }}.csv nifty_total_market_last_5min_data.csv
           git commit -m "Auto-save daily 5m data for ${{ steps.mode.outputs.target_date }}" || echo "No changes to commit"
           git push

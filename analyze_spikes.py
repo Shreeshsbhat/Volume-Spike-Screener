@@ -166,25 +166,11 @@ def main():
     df, schema = normalize_schema(raw_df)
     print(f"Detected schema: {schema}")
 
-    if schema == "legacy":
-        cond = (
-            (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
-            (df["Volume"] >= 1.5 * df["Prev3_5m_Avg_Vol"]) &
-            (df["Close"] > df["Open"]) &
-            ((df["Close"] - df["Open"]) >= 0.5 * (df["High"] - df["Low"]))
-        )
-    else:
-        cond = (
-            (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
-            (df["Volume"] >= args.vol_prev3_mult * df["Prev3_5m_Avg_Vol"]) &
-            (df["Pct_Move"] >= args.min_pct_move) &
-            (df["Close"] > df["Open"]) &
-            ((df["Close"] - df["Open"]) >= 0.5 * (df["High"] - df["Low"])) &
-            (df["Close_Near_High_Pct"] <= args.max_close_near_high_pct) &
-            (df["Traded_Value"] >= args.min_traded_value)
-        )
-        if args.require_breakout:
-            cond &= df["Breakout_Above_Prior_High"].fillna(False)
+    cond = (
+        (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
+        (df["Volume"] >= 1.5 * df["Prev3_5m_Avg_Vol"]) &
+        (df["Close"] > df["Open"])
+    )
 
     hits = df.loc[cond].copy()
     label = args.date or file_path.stem.replace("last_5m_", "") or "latest"

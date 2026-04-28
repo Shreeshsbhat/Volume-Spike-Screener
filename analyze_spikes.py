@@ -3,7 +3,8 @@ import os
 import time
 from pathlib import Path
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -140,17 +141,19 @@ def add_sector_info(hits):
     return hits
 
 
-def get_ai_research(symbol):
+def get_ai_research(client, symbol):
     try:
-        model = genai.GenerativeModel('gemini-1.5-flash')
         prompt = (f"For {symbol} stock (NSE India), briefly summarize sentiment (news/events), "
                   f"identify the daily candlestick pattern, and provide Entry, Stop Loss, Target, "
                   f"and a Confidence Score (1-10). Keep the response to a single short sentence like: "
                   f"'Bullish news; Hammer pattern; Entry: 100, SL: 90, Tgt: 120, Conf: 8/10.'")
         
-        response = model.generate_content(
-            prompt,
-            tools='google_search_retrieval'
+        response = client.models.generate_content(
+            model='gemini-2.0-flash',
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())]
+            )
         )
         return response.text.strip().replace('\n', ' ')
     except Exception as e:
@@ -167,13 +170,13 @@ def add_ai_research_column(hits):
         hits["AI_Research"] = "N/A"
         return hits
 
-    genai.configure(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     print("Gathering AI Research using Google Search Grounding...")
     
     research_results = []
     for i, symbol in enumerate(hits["Symbol"]):
         print(f"[{i+1}/{len(hits)}] Researching {symbol}...")
-        res = get_ai_research(symbol)
+        res = get_ai_research(client, symbol)
         research_results.append(res)
         if i < len(hits) - 1:
             time.sleep(4.5)  # Stay within 15 RPM for free tier

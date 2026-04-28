@@ -150,7 +150,7 @@ def get_ai_research(client, symbol, max_retries=3):
     for attempt in range(max_retries):
         try:
             response = client.models.generate_content(
-                model='gemini-1.5-flash-8b',
+                model='gemini-2.5-flash',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     tools=[types.Tool(google_search=types.GoogleSearch())]
@@ -165,12 +165,12 @@ def get_ai_research(client, symbol, max_retries=3):
                     time.sleep(60)
                 else:
                     return "Error: 429 Rate Limit Exceeded"
-            elif "404" in error_str and "not found" in error_str and attempt == 0:
-                # Fallback to gemini-1.5-pro if 8b is also not found
+            elif ("404" in error_str or "400" in error_str) and attempt == 0:
+                # Fallback to gemini-2.0-flash if 2.5-flash fails
                 try:
-                    print(f"    [Fallback] Model not found, attempting fallback to gemini-1.5-pro...")
+                    print(f"    [Fallback] Model or tool not found, attempting fallback to gemini-2.0-flash...")
                     response = client.models.generate_content(
-                        model='gemini-1.5-pro',
+                        model='gemini-2.0-flash',
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             tools=[types.Tool(google_search=types.GoogleSearch())]

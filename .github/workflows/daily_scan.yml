@@ -63,7 +63,13 @@ jobs:
       - name: Download latest market snapshot
         if: steps.mode.outputs.mode == 'fresh'
         run: |
-          python nifty50_last_5min.py --date "${{ steps.mode.outputs.target_date }}"
+          FILE_PATH="data/last_5m_${{ steps.mode.outputs.target_date }}.csv"
+          if [ -f "$FILE_PATH" ]; then
+            echo "Data file $FILE_PATH already exists! To protect historical data, download is skipped."
+            echo "If you meant to analyze historical data, please use the 'analyze_date' input instead."
+          else
+            python nifty50_last_5min.py --date "${{ steps.mode.outputs.target_date }}"
+          fi
 
       - name: Run analysis
         env:

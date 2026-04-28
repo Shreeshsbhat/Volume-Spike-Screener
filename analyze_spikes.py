@@ -11,6 +11,7 @@ import requests
 DEFAULT_DATA_FILE = "nifty_total_market_last_5min_data.csv"
 DEFAULT_DATA_DIR = Path("data")
 DEFAULT_IMAGE = "breakout_table.png"
+UNIVERSE_URL = "https://archives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
 
 
 def parse_args():
@@ -23,7 +24,7 @@ def parse_args():
     p.add_argument("--vol-prev3-mult", type=float, default=2.0)
     p.add_argument("--min-pct-move", type=float, default=0.75)
     p.add_argument("--max-close-near-high-pct", type=float, default=0.35)
-    p.add_argument("--min-traded-value", type=float, default=10_000_000)
+    p.add_argument("--min-traded-value", type=float, default=20_000_000)
     p.add_argument("--require-breakout", action="store_true")
     p.add_argument("--top", type=int, default=20)
     p.add_argument("--telegram", action="store_true")
@@ -119,6 +120,21 @@ def score_hits(hits):
     return hits.sort_values(["Score", "Pct_Move", "Vol_vs_Prev3Avg"], ascending=False)
 
 
+def add_sector_info(hits):
+    if hits.empty:
+        return hits
+    try:
+        sectors = pd.read_csv(UNIVERSE_URL)
+        sectors["Symbol"] = sectors["Symbol"].astype(str).str.strip()
+        sectors = sectors[["Symbol", "Industry"]]
+        hits = hits.merge(sectors, on="Symbol", how="left")
+        hits["Industry"] = hits["Industry"].fillna("Unknown")
+    except Exception as e:
+        print(f"Warning: Could not fetch sector data: {e}")
+        hits["Industry"] = "Unknown"
+    return hits
+
+
 def format_display(hits):
     out = hits.copy()
     out["Pct_Move"] = out["Pct_Move"].round(2).astype(str) + "%"
@@ -128,8 +144,12 @@ def format_display(hits):
     out["Close_Near_High_Pct"] = out["Close_Near_High_Pct"].round(2).astype(str) + "%"
     out["Breakout"] = out["Breakout_Above_Prior_High"].map({True: "Yes", False: "No"})
     out["Score"] = out["Score"].round(2)
+    
+    if "Industry" not in out.columns:
+        out["Industry"] = "Unknown"
+
     cols = [
-        "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
+        "Symbol", "Industry", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
         "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score"
     ]
     return out[cols]
@@ -150,7 +170,8 @@ def main():
         cond = (
             (df["Volume"] >= args.vol_day_mult * df["Avg_5m_Vol_Today"]) &
             (df["Volume"] >= 1.5 * df["Prev3_5m_Avg_Vol"]) &
-            (df["Close"] > df["Open"])
+            (df["Close"] > df["Open"]) &
+            ((df["Close"] - df["Open"]) >= 0.5 * (df["High"] - df["Low"]))
         )
     else:
         cond = (
@@ -158,6 +179,7 @@ def main():
             (df["Volume"] >= args.vol_prev3_mult * df["Prev3_5m_Avg_Vol"]) &
             (df["Pct_Move"] >= args.min_pct_move) &
             (df["Close"] > df["Open"]) &
+            ((df["Close"] - df["Open"]) >= 0.5 * (df["High"] - df["Low"])) &
             (df["Close_Near_High_Pct"] <= args.max_close_near_high_pct) &
             (df["Traded_Value"] >= args.min_traded_value)
         )
@@ -172,6 +194,7 @@ def main():
         print(msg)
         final_message = msg
     else:
+        hits = add_sector_info(hits)
         hits = score_hits(hits).head(args.top)
         display = format_display(hits)
         print(display.to_string(index=False))

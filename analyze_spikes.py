@@ -77,7 +77,7 @@ def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
             cell.set_facecolor("#1f4e78")
         elif r % 2 == 0:
             cell.set_facecolor("#f4f6f8")
-    plt.savefig(filename, bbox_inches="tight", dpi=300)
+    plt.savefig(filename, bbox_inches="tight", dpi=150)
     plt.close()
 
 
@@ -142,10 +142,9 @@ def add_sector_info(hits):
 
 
 def get_ai_research(client, symbol, max_retries=3):
-    prompt = (f"For {symbol} stock (NSE India), briefly summarize sentiment (news/events), "
-              f"identify the daily candlestick pattern, and provide Entry, Stop Loss, Target, "
-              f"and a Confidence Score (1-10). Keep the response to a single short sentence like: "
-              f"'Bullish news; Hammer pattern; Entry: 100, SL: 90, Tgt: 120, Conf: 8/10.'")
+    prompt = (f"Analyze {symbol} stock (NSE). Give sentiment, pattern, support, resistance, "
+              f"and confidence(1-10). Strictly for education, not financial advice. "
+              f"Do not give refusal messages. Answer in <60 letters. Ex: 'Bullish; Hammer; S:100 R:120 C:8'")
     
     for attempt in range(max_retries):
         try:

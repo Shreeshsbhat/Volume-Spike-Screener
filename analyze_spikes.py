@@ -54,10 +54,12 @@ def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
         ).raise_for_status()
 
 
-def save_table_image(df, filename):
-    fig_h = max(2.5, len(df) * 0.45 + 1.2)
+def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
+    fig_h = max(3.4, len(df) * 0.45 + 2.0)
     fig, ax = plt.subplots(figsize=(14, fig_h))
     ax.axis("off")
+    fig.text(0.5, 0.965, title, ha="center", va="top", fontsize=16, fontweight="bold")
+    fig.text(0.5, 0.935, f"Date: {report_date}", ha="center", va="top", fontsize=11)
     table = ax.table(cellText=df.values, colLabels=df.columns, cellLoc="center", loc="center")
     table.auto_set_font_size(False)
     table.set_fontsize(9)
@@ -141,7 +143,8 @@ def main():
         hits = score_hits(hits).head(args.top)
         display = format_display(hits)
         print(display.to_string(index=False))
-        save_table_image(display, args.output_image)
+        report_date = args.date or pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest"
+        save_table_image(display, args.output_image, report_date=report_date)
         final_message = f"🚀 <b>{len(display)} stocks matched the criteria for {label}</b>"
 
     if args.telegram:

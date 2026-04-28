@@ -29,7 +29,7 @@ def parse_args():
     p.add_argument("--max-close-near-high-pct", type=float, default=0.35)
     p.add_argument("--min-traded-value", type=float, default=20_000_000)
     p.add_argument("--require-breakout", action="store_true")
-    p.add_argument("--top", type=int, default=20)
+    p.add_argument("--top", type=int, default=5)
     p.add_argument("--telegram", action="store_true")
     p.add_argument("--ai-research", action="store_true", help="Add AI research column using Gemini Google Search Grounding")
     return p.parse_args()
@@ -155,6 +155,7 @@ def get_ai_research(client, symbol, max_retries=3):
                     tools=[types.Tool(google_search=types.GoogleSearch())]
                 )
             )
+            time.sleep(60)
             return response.text.strip().replace('\n', ' ')
         except Exception as e:
             error_str = str(e)

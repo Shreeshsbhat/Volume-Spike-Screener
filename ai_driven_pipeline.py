@@ -2,18 +2,11 @@ import argparse
 import os
 import json
 import time
-from pathlib import Path
 
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import pandas as pd
 import requests
-
-DEFAULT_IMAGE = "ai_trending_stock.png"
 
 class StockAnalysis(BaseModel):
     symbol: str = Field(description="The stock ticker symbol on NSE")
@@ -27,42 +20,17 @@ class StockAnalysis(BaseModel):
 def parse_args():
     p = argparse.ArgumentParser(description="Entirely AI-Driven Stock Analysis Pipeline")
     p.add_argument("--telegram", action="store_true")
-    p.add_argument("--output-image", default=DEFAULT_IMAGE)
-    return p.parse_args()
+    # Use parse_known_args to gracefully ignore extra args like --date or --output-image
+    args, unknown = p.parse_known_args()
+    return args
 
-def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
-    url = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
-    with open(photo_path, "rb") as photo:
-        requests.post(
-            url,
-            data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"},
-            files={"photo": photo},
-            timeout=30,
-        ).raise_for_status()
-
-def save_table_image(data_dict, filename, title="AI Stock Analysis"):
-    df = pd.DataFrame([data_dict])
-    
-    fig_w = max(10.0, len(df.columns) * 1.5)
-    fig_h = 2.5
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    ax.axis("off")
-    fig.text(0.5, 0.90, title, ha="center", va="top", fontsize=16, fontweight="bold")
-    
-    table = ax.table(cellText=df.values, colLabels=df.columns, cellLoc="center", loc="center")
-    table.auto_set_font_size(False)
-    table.set_fontsize(12)
-    table.scale(1.2, 1.8)
-    
-    for (r, _), cell in table.get_celld().items():
-        if r == 0:
-            cell.set_text_props(weight="bold", color="white")
-            cell.set_facecolor("#2b5b84")
-        else:
-            cell.set_facecolor("#f0f4f8")
-            
-    plt.savefig(filename, bbox_inches="tight", dpi=150)
-    plt.close()
+def send_telegram_message(bot_token, chat_id, text):
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    requests.post(
+        url, 
+        json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}, 
+        timeout=10
+    ).raise_for_status()
 
 def run_ai_analysis():
     api_key = os.getenv("GEMINI_API_KEY")
@@ -125,21 +93,15 @@ def main():
         print("Failed to get analysis.")
         return
 
-    # Extract table data
-    table_data = {
-        "Symbol": analysis.get("symbol", "N/A"),
-        "Rating (1-5)": str(analysis.get("rating", "N/A")),
-        "Entry Level": str(analysis.get("entry_level", "N/A")),
-        "Expected Move": f"{analysis.get('expected_move_pct', 0)}%"
-    }
-    
-    save_table_image(table_data, args.output_image, title="AI Trending Stock Pick")
-    
-    # Format message
+    # Format text message
     msg = (
-        f"🎯 <b>{analysis.get('symbol')} - {analysis.get('company_name')}</b>\n\n"
-        f"📈 <b>Bullish Case:</b> {analysis.get('bullish_summary')}\n\n"
-        f"🐻 <b>Bear Case:</b> {analysis.get('bear_case')}\n\n"
+        f"🎯 <b>AI Trending Stock Pick: {analysis.get('symbol')}</b>\n"
+        f"🏢 <b>Company:</b> {analysis.get('company_name')}\n"
+        f"⭐ <b>Rating:</b> {analysis.get('rating')}/5\n"
+        f"▶️ <b>Entry Level:</b> {analysis.get('entry_level')}\n"
+        f"📈 <b>Expected Move:</b> {analysis.get('expected_move_pct')}%\n\n"
+        f"🟢 <b>Bullish Case:</b> {analysis.get('bullish_summary')}\n\n"
+        f"🔴 <b>Bear Case:</b> {analysis.get('bear_case')}\n\n"
         f"<i>Strictly for educational purposes. Not financial advice. No short trades.</i>"
     )
     
@@ -150,7 +112,7 @@ def main():
         token = os.getenv("TELEGRAM_BOT_TOKEN")
         chat_id = os.getenv("TELEGRAM_CHAT_ID")
         if token and chat_id:
-            send_telegram_photo(token, chat_id, args.output_image, caption=msg)
+            send_telegram_message(token, chat_id, msg)
         else:
             print("Telegram credentials not found. Skipping alert.")
 

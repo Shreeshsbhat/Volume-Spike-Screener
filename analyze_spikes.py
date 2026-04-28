@@ -57,21 +57,21 @@ def send_telegram_photo(bot_token, chat_id, photo_path, caption=""):
 
 def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
     fig_h = max(3.4, len(df) * 0.45 + 2.0)
-    fig, ax = plt.subplots(figsize=(14, fig_h))
+    fig, ax = plt.subplots(figsize=(18, fig_h))
     ax.axis("off")
-    fig.text(0.5, 0.965, title, ha="center", va="top", fontsize=16, fontweight="bold")
-    fig.text(0.5, 0.935, f"Date: {report_date}", ha="center", va="top", fontsize=11)
+    fig.text(0.5, 0.965, title, ha="center", va="top", fontsize=18, fontweight="bold")
+    fig.text(0.5, 0.935, f"Date: {report_date}", ha="center", va="top", fontsize=12)
     table = ax.table(cellText=df.values, colLabels=df.columns, cellLoc="center", loc="center")
     table.auto_set_font_size(False)
-    table.set_fontsize(9)
-    table.scale(1.1, 1.45)
+    table.set_fontsize(10)
+    table.scale(1.2, 1.6)
     for (r, _), cell in table.get_celld().items():
         if r == 0:
             cell.set_text_props(weight="bold", color="white")
             cell.set_facecolor("#1f4e78")
         elif r % 2 == 0:
             cell.set_facecolor("#f4f6f8")
-    plt.savefig(filename, bbox_inches="tight", dpi=220)
+    plt.savefig(filename, bbox_inches="tight", dpi=300)
     plt.close()
 
 

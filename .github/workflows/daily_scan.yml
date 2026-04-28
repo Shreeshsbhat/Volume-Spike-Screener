@@ -78,7 +78,7 @@ jobs:
             TELEGRAM_FLAG="--telegram"
           fi
 
-          python analyze_spikes.py --date "${{ steps.mode.outputs.target_date }}" --require-breakout $TELEGRAM_FLAG
+          python analyze_spikes.py --date "${{ steps.mode.outputs.target_date }}" $TELEGRAM_FLAG
 
       - name: Upload analysis image
         if: always()

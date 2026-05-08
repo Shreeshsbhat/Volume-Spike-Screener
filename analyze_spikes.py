@@ -1,7 +1,6 @@
 import argparse
 import os
 import time
-import random
 from pathlib import Path
 
 from google import genai
@@ -32,7 +31,7 @@ def parse_args():
     p.add_argument("--require-breakout", action="store_true")
     p.add_argument("--top", type=int, default=5)
     p.add_argument("--telegram", action="store_true")
-    p.add_argument("--ai-research", action="store_true", help="Add AI research column using Gemini Google Search Grounding")
+    p.add_argument("--ai-research", action="store_true", help="Send separate AI research messages using Gemini")
     return p.parse_args()
 
 
@@ -72,12 +71,14 @@ def save_table_image(df, filename, report_date, title="Breakout Scan Report"):
     table.set_fontsize(10)
     table.scale(1.2, 1.6)
     table.auto_set_column_width(col=list(range(len(df.columns))))
+
     for (r, _), cell in table.get_celld().items():
         if r == 0:
             cell.set_text_props(weight="bold", color="white")
             cell.set_facecolor("#1f4e78")
         elif r % 2 == 0:
             cell.set_facecolor("#f4f6f8")
+
     plt.savefig(filename, bbox_inches="tight", dpi=150)
     plt.close()
 
@@ -86,7 +87,17 @@ def normalize_schema(df):
     df = df.copy()
 
     old_cols = {"Avg_Vol_Day", "Avg_Vol_15m", "Avg_Value_15m"}
-    new_cols = {"Avg_5m_Vol_Today", "Prev3_5m_Avg_Vol", "Traded_Value", "Value_vs_Prev3Avg", "Pct_Move", "Close_Near_High_Pct", "Vol_vs_DayAvg", "Vol_vs_Prev3Avg", "Breakout_Above_Prior_High"}
+    new_cols = {
+        "Avg_5m_Vol_Today",
+        "Prev3_5m_Avg_Vol",
+        "Traded_Value",
+        "Value_vs_Prev3Avg",
+        "Pct_Move",
+        "Close_Near_High_Pct",
+        "Vol_vs_DayAvg",
+        "Vol_vs_Prev3Avg",
+        "Breakout_Above_Prior_High"
+    }
 
     if new_cols.issubset(df.columns):
         return df, "v2"
@@ -94,8 +105,10 @@ def normalize_schema(df):
     if old_cols.issubset(df.columns):
         df["Avg_5m_Vol_Today"] = df["Avg_Vol_Day"]
         df["Prev3_5m_Avg_Vol"] = df["Avg_Vol_15m"]
+
         if "Traded_Value" not in df.columns:
             df["Traded_Value"] = df["Close"] * df["Volume"]
+
         prev3_value = df["Avg_Value_15m"].replace(0, pd.NA)
         prev3_vol = df["Prev3_5m_Avg_Vol"].replace(0, pd.NA)
         day_avg = df["Avg_5m_Vol_Today"].replace(0, pd.NA)
@@ -107,8 +120,10 @@ def normalize_schema(df):
         df["Close_Near_High_Pct"] = ((df["High"] - df["Close"]) / close_px) * 100
         df["Vol_vs_DayAvg"] = df["Volume"] / day_avg
         df["Vol_vs_Prev3Avg"] = df["Volume"] / prev3_vol
+
         if "Breakout_Above_Prior_High" not in df.columns:
             df["Breakout_Above_Prior_High"] = False
+
         return df, "legacy"
 
     raise ValueError(f"Unsupported CSV schema. Found columns: {df.columns.tolist()}")
@@ -116,6 +131,7 @@ def normalize_schema(df):
 
 def score_hits(hits):
     hits = hits.copy()
+
     hits["Score"] = (
         hits["Pct_Move"].fillna(0) * 0.35
         + hits["Vol_vs_Prev3Avg"].fillna(0) * 0.30
@@ -124,21 +140,25 @@ def score_hits(hits):
         + (hits["Breakout_Above_Prior_High"].fillna(False).astype(int) * 2.5)
         + ((hits["Close_Near_High_Pct"].fillna(99).rsub(0.35).clip(lower=0)) * 0.10)
     )
+
     return hits.sort_values(["Score", "Pct_Move", "Vol_vs_Prev3Avg"], ascending=False)
 
 
 def add_sector_info(hits):
     if hits.empty:
         return hits
+
     try:
         sectors = pd.read_csv(UNIVERSE_URL)
         sectors["Symbol"] = sectors["Symbol"].astype(str).str.strip()
         sectors = sectors[["Symbol", "Industry"]]
         hits = hits.merge(sectors, on="Symbol", how="left")
         hits["Industry"] = hits["Industry"].fillna("Unknown")
+
     except Exception as e:
         print(f"Warning: Could not fetch sector data: {e}")
         hits["Industry"] = "Unknown"
+
     return hits
 
 
@@ -154,11 +174,10 @@ def generate_ai_response(client, model_name, prompt):
     if hasattr(response, 'text') and response.text:
         return response.text.strip().replace('\n', ' ')
 
-    return "No response generated"
+    return None
 
 
-
-def get_ai_research(client, symbol, max_retries=20):
+def get_ai_research(client, symbol):
     prompt = (
         f"Analyze {symbol} stock (NSE). Give sentiment, pattern, support, resistance, "
         f"and confidence(1-10). Strictly for education, not financial advice. "
@@ -171,89 +190,66 @@ def get_ai_research(client, symbol, max_retries=20):
         'gemini-2.0-flash'
     ]
 
-    retryable_errors = [
-        '429',
-        '500',
-        '502',
-        '503',
-        '504',
-        'UNAVAILABLE',
-        'RESOURCE_EXHAUSTED',
-        'DEADLINE_EXCEEDED',
-        'timeout'
-    ]
-
     for model_name in models_to_try:
-        delay = 5
+        try:
+            result = generate_ai_response(client, model_name, prompt)
 
-        for attempt in range(max_retries):
-            try:
-                result = generate_ai_response(client, model_name, prompt)
+            if result:
                 print(f"    [Success] {symbol} via {model_name}")
                 return result
 
-            except Exception as e:
-                error_str = str(e)
-                upper_error = error_str.upper()
+        except Exception as e:
+            print(f"    [AI Skipped] {symbol} via {model_name}: {e}")
+            continue
 
-                is_retryable = any(err.upper() in upper_error for err in retryable_errors)
-
-                if is_retryable:
-                    jitter = random.uniform(1, 5)
-                    wait_time = min(delay + jitter, 120)
-
-                    print(
-                        f"    [Retryable Error] {symbol} | {model_name} | "
-                        f"Attempt {attempt + 1}/{max_retries} | "
-                        f"Waiting {wait_time:.1f}s | {error_str}"
-                    )
-
-                    time.sleep(wait_time)
-                    delay = min(delay * 2, 120)
-                    continue
-
-                if ('404' in error_str or '400' in error_str):
-                    print(f"    [Fallback] {model_name} unavailable for {symbol}. Trying next model...")
-                    break
-
-                print(f"    [Non-Retryable Error] {symbol}: {error_str}")
-                return f"Error: {error_str}"
-
-    return "Error: AI research unavailable after retries"
+    return None
 
 
-
-def add_ai_research_column(hits):
+def send_ai_research_messages(hits, token, chat_id):
     if hits.empty:
-        return hits
+        return
 
     api_key = os.getenv("GEMINI_API_KEY")
+
     if not api_key:
         print("GEMINI_API_KEY not found. Skipping AI Research.")
-        hits["AI_Research"] = "N/A"
-        return hits
+        return
 
     client = genai.Client(api_key=api_key)
-    print("Gathering AI Research using Google Search Grounding...")
 
-    research_results = []
-    for i, symbol in enumerate(hits["Symbol"]):
-        print(f"[{i+1}/{len(hits)}] Researching {symbol}...")
+    print("Sending separate AI research Telegram messages...")
 
-        res = get_ai_research(client, symbol)
+    for i, row in hits.iterrows():
+        symbol = row["Symbol"]
 
-        print(f"    -> {res}")
-        research_results.append(res)
+        print(f"Researching {symbol}...")
 
-        if i < len(hits) - 1:
-            time.sleep(8)
+        try:
+            res = get_ai_research(client, symbol)
 
-    hits["AI_Research"] = research_results
-    return hits
+            if not res:
+                print(f"Skipping {symbol} due to empty AI response")
+                continue
+
+            message = (
+                f"📈 <b>{symbol}</b> AI Analysis\n\n"
+                f"{res}"
+            )
+
+            send_telegram_message(token, chat_id, message)
+
+            print(f"Sent AI analysis for {symbol}")
+
+        except Exception as e:
+            print(f"Failed AI analysis for {symbol}: {e}")
+            continue
+
+        time.sleep(3)
 
 
 def format_display(hits):
     out = hits.copy()
+
     out["Pct_Move"] = out["Pct_Move"].round(2).astype(str) + "%"
     out["Vol_vs_DayAvg"] = out["Vol_vs_DayAvg"].round(1).astype(str) + "x"
     out["Vol_vs_Prev3Avg"] = out["Vol_vs_Prev3Avg"].round(1).astype(str) + "x"
@@ -266,23 +262,35 @@ def format_display(hits):
         out["Industry"] = "Unknown"
 
     cols = [
-        "Symbol", "Open", "Close", "Pct_Move", "Volume", "Vol_vs_DayAvg",
-        "Vol_vs_Prev3Avg", "Traded_Value_Cr", "Close_Near_High_Pct", "Breakout", "Score", "Industry"
+        "Symbol",
+        "Open",
+        "Close",
+        "Pct_Move",
+        "Volume",
+        "Vol_vs_DayAvg",
+        "Vol_vs_Prev3Avg",
+        "Traded_Value_Cr",
+        "Close_Near_High_Pct",
+        "Breakout",
+        "Score",
+        "Industry"
     ]
-    if "AI_Research" in out.columns:
-        cols.append("AI_Research")
+
     return out[cols]
 
 
 def main():
     args = parse_args()
     file_path = resolve_input_file(args)
+
     if not file_path.exists():
         raise FileNotFoundError(f"Input file not found: {file_path}")
 
     print(f"Loading data from {file_path}")
+
     raw_df = pd.read_csv(file_path)
     df, schema = normalize_schema(raw_df)
+
     print(f"Detected schema: {schema}")
 
     cond = (
@@ -292,33 +300,45 @@ def main():
     )
 
     hits = df.loc[cond].copy()
+
     label = args.date or file_path.stem.replace("last_5m_", "") or "latest"
 
     if hits.empty:
         msg = f"📉 No stocks matched the criteria for {label}."
         print(msg)
         final_message = msg
+
     else:
         hits = add_sector_info(hits)
         hits = score_hits(hits).head(args.top)
 
-        if args.ai_research:
-            hits = add_ai_research_column(hits)
-
         display = format_display(hits)
+
         print(display.to_string(index=False))
-        report_date = args.date or (pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest")
+
+        report_date = args.date or (
+            pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d")
+            if "Datetime" in df.columns and not df.empty
+            else "latest"
+        )
+
         save_table_image(display, args.output_image, report_date=report_date)
+
         final_message = f"🚀 <b>{len(display)} stocks matched the criteria for {label}</b>"
 
     if args.telegram:
         token = os.getenv("TELEGRAM_BOT_TOKEN")
         chat_id = os.getenv("TELEGRAM_CHAT_ID")
+
         if token and chat_id:
             if hits.empty:
                 send_telegram_message(token, chat_id, final_message)
             else:
                 send_telegram_photo(token, chat_id, args.output_image, caption=final_message)
+
+                if args.ai_research:
+                    send_ai_research_messages(hits, token, chat_id)
+
         else:
             print("Telegram credentials not found. Skipping alert.")
 

@@ -29,7 +29,7 @@ def parse_args():
     p.add_argument("--max-close-near-high-pct", type=float, default=0.35)
     p.add_argument("--min-traded-value", type=float, default=20_000_000)
     p.add_argument("--require-breakout", action="store_true")
-    p.add_argument("--top", type=int, default=5)
+    p.add_argument("--top", type=int, default=10)
     p.add_argument("--telegram", action="store_true")
     p.add_argument("--ai-research", action="store_true", help="Send separate AI research messages using Gemini")
     return p.parse_args()

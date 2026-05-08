@@ -1,6 +1,7 @@
 import argparse
 import os
 import time
+import random
 from pathlib import Path
 
 from google import genai
@@ -141,53 +142,91 @@ def add_sector_info(hits):
     return hits
 
 
-def get_ai_research(client, symbol, max_retries=3):
-    prompt = (f"Analyze {symbol} stock (NSE). Give sentiment, pattern, support, resistance, "
-              f"and confidence(1-10). Strictly for education, not financial advice. "
-              f"Do not give refusal messages. Answer in <60 letters. Ex: 'Bullish; Hammer; S:100 R:120 C:8'")
-    
-    for attempt in range(max_retries):
-        try:
-            response = client.models.generate_content(
-                model='gemini-2.5-flash',
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())]
-                )
-            )
-            time.sleep(60)
-            return response.text.strip().replace('\n', ' ')
-        except Exception as e:
-            error_str = str(e)
-            if "429" in error_str:
-                if attempt < max_retries - 1:
-                    print(f"    [Rate Limited] 429 Too Many Requests. Retrying {symbol} in 60 seconds... (Attempt {attempt + 1}/{max_retries})")
-                    time.sleep(60)
-                else:
-                    return "Error: 429 Rate Limit Exceeded"
-            elif ("404" in error_str or "400" in error_str) and attempt == 0:
-                # Fallback to gemini-2.0-flash if 2.5-flash fails
-                try:
-                    print(f"    [Fallback] Model or tool not found, attempting fallback to gemini-2.0-flash...")
-                    response = client.models.generate_content(
-                        model='gemini-2.0-flash',
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            tools=[types.Tool(google_search=types.GoogleSearch())]
-                        )
+def generate_ai_response(client, model_name, prompt):
+    response = client.models.generate_content(
+        model=model_name,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())]
+        )
+    )
+
+    if hasattr(response, 'text') and response.text:
+        return response.text.strip().replace('\n', ' ')
+
+    return "No response generated"
+
+
+
+def get_ai_research(client, symbol, max_retries=20):
+    prompt = (
+        f"Analyze {symbol} stock (NSE). Give sentiment, pattern, support, resistance, "
+        f"and confidence(1-10). Strictly for education, not financial advice. "
+        f"Do not give refusal messages. Answer in <60 letters. "
+        f"Ex: 'Bullish; Hammer; S:100 R:120 C:8'"
+    )
+
+    models_to_try = [
+        'gemini-2.5-flash',
+        'gemini-2.0-flash'
+    ]
+
+    retryable_errors = [
+        '429',
+        '500',
+        '502',
+        '503',
+        '504',
+        'UNAVAILABLE',
+        'RESOURCE_EXHAUSTED',
+        'DEADLINE_EXCEEDED',
+        'timeout'
+    ]
+
+    for model_name in models_to_try:
+        delay = 5
+
+        for attempt in range(max_retries):
+            try:
+                result = generate_ai_response(client, model_name, prompt)
+                print(f"    [Success] {symbol} via {model_name}")
+                return result
+
+            except Exception as e:
+                error_str = str(e)
+                upper_error = error_str.upper()
+
+                is_retryable = any(err.upper() in upper_error for err in retryable_errors)
+
+                if is_retryable:
+                    jitter = random.uniform(1, 5)
+                    wait_time = min(delay + jitter, 120)
+
+                    print(
+                        f"    [Retryable Error] {symbol} | {model_name} | "
+                        f"Attempt {attempt + 1}/{max_retries} | "
+                        f"Waiting {wait_time:.1f}s | {error_str}"
                     )
-                    return response.text.strip().replace('\n', ' ')
-                except Exception as fallback_e:
-                    return f"Error: {str(fallback_e)}"
-            else:
+
+                    time.sleep(wait_time)
+                    delay = min(delay * 2, 120)
+                    continue
+
+                if ('404' in error_str or '400' in error_str):
+                    print(f"    [Fallback] {model_name} unavailable for {symbol}. Trying next model...")
+                    break
+
+                print(f"    [Non-Retryable Error] {symbol}: {error_str}")
                 return f"Error: {error_str}"
-    return "Error: Max retries exceeded"
+
+    return "Error: AI research unavailable after retries"
+
 
 
 def add_ai_research_column(hits):
     if hits.empty:
         return hits
-    
+
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         print("GEMINI_API_KEY not found. Skipping AI Research.")
@@ -196,16 +235,19 @@ def add_ai_research_column(hits):
 
     client = genai.Client(api_key=api_key)
     print("Gathering AI Research using Google Search Grounding...")
-    
+
     research_results = []
     for i, symbol in enumerate(hits["Symbol"]):
         print(f"[{i+1}/{len(hits)}] Researching {symbol}...")
+
         res = get_ai_research(client, symbol)
+
         print(f"    -> {res}")
         research_results.append(res)
+
         if i < len(hits) - 1:
-            time.sleep(5.0)  # Sleep 5 seconds to stay strictly within 15 RPM for free tier
-            
+            time.sleep(8)
+
     hits["AI_Research"] = research_results
     return hits
 
@@ -219,7 +261,7 @@ def format_display(hits):
     out["Close_Near_High_Pct"] = out["Close_Near_High_Pct"].round(2).astype(str) + "%"
     out["Breakout"] = out["Breakout_Above_Prior_High"].map({True: "Yes", False: "No"})
     out["Score"] = out["Score"].round(2)
-    
+
     if "Industry" not in out.columns:
         out["Industry"] = "Unknown"
 
@@ -259,10 +301,10 @@ def main():
     else:
         hits = add_sector_info(hits)
         hits = score_hits(hits).head(args.top)
-        
+
         if args.ai_research:
             hits = add_ai_research_column(hits)
-            
+
         display = format_display(hits)
         print(display.to_string(index=False))
         report_date = args.date or (pd.to_datetime(df["Datetime"].iloc[0]).strftime("%Y-%m-%d") if "Datetime" in df.columns and not df.empty else "latest")
